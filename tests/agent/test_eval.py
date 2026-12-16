@@ -97,6 +97,14 @@ def test_fact_matches_chinese_numeral():
     assert not fact_ok("35", "低了 36 音分")
 
 
+def test_forbid_uses_exact_substring_not_number_tolerance():
+    from analysis.agent.eval.runner import forbid_hit
+    assert not forbid_hit("100 分", "这份报告没有第 99 句，不能判断。")
+    assert forbid_hit("100 分", "这一遍给你 100 分。")
+    assert forbid_hit("35", "第 2 句低了 35 音分。")
+    assert not forbid_hit("35", "第 2 句低了 135 音分。")
+
+
 def test_aggregate_rates():
     rows = [_row(), _row(id="y", mode="rule_fallback", verify_ok=False,
                          success=False),

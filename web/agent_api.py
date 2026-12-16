@@ -129,6 +129,7 @@ async def agent_chat(uid: str, req: Request):
         proposals: list[str] = []
         evidence: list[str] = []
         practice = False
+        plan_proposal = None
         verify_reason = ""
         # 规则版先算好：校验不过时用它兜底，不再多调一次模型。
         # 它自己也可能因为报告结构不全抛异常 —— 那也不能让流挂住不 done。
@@ -157,6 +158,9 @@ async def agent_chat(uid: str, req: Request):
                     data = c.get("data") if isinstance(c.get("data"), dict) else {}
                     if name == "propose_preference" and data.get("proposal"):
                         proposals.append(str(data["proposal"])[:60])
+                    if (name == "propose_practice_plan" and data.get("available")
+                            and isinstance(data.get("proposal"), dict)):
+                        plan_proposal = data["proposal"]
                     # 报告页的 evidence 小标签：把"它查了什么"翻译回老契约。
                     if name == "get_phrase" and isinstance(data.get("line_no"), int):
                         label = f"第 {data['line_no']} 句"
@@ -181,8 +185,9 @@ async def agent_chat(uid: str, req: Request):
                       "data": {"answer": made, "mode": mode,
                                "stop_reason": reason,
                                "run_id": run_id, "steps": n_steps,
-                               "proposals": proposals,
-                               "evidence": evidence,
+                                "proposals": proposals,
+                                "plan_proposal": plan_proposal,
+                                "evidence": evidence,
                                "practice": practice,
                                "verify_reason": verify_reason}})
 
@@ -234,6 +239,43 @@ async def agent_run(run_id: str, req: Request):
         if owner != (user.get("singer_id") or ""):
             return srv.fail("FORBIDDEN", "不能查看其他演唱者的运行记录。", 403)
     return srv.ok(row)
+
+
+@router.post("/api/session/{uid}/agent/plan/start")
+async def agent_plan_start(uid: str, req: Request):
+    """用户确认后开始 PracticePlan；只从当前报告卡生成，不接受客户端传来的分数。"""
+    from web import server as srv
+    from web import practice_plan_store
+
+    body = await srv._json(req)
+    if not isinstance(body, dict):
+        return srv.fail("BAD_REQUEST", "请求体必须是对象。")
+    singer_id = str(body.get("singer_id") or "").strip()
+    if not singer_id:
+        return srv.fail("BAD_REQUEST", "缺 singer_id。")
+    rep = srv._load_report_for_chat(uid)
+    if not rep:
+        return srv.fail("NOT_FOUND", "这条练习还没有可追问的报告。", 404)
+    srv._require_singer(singer_id)
+    srv._assert_session_owner(uid, singer_id)
+    try:
+        plan = practice_plan_store.start_plan(uid, singer_id, rep)
+    except practice_plan_store.PlanUnavailable as e:
+        return srv.fail("PLAN_UNAVAILABLE", str(e), 409)
+    return srv.ok({"plan": plan})
+
+
+@router.get("/api/session/{uid}/agent/plan")
+async def agent_plan_status(uid: str, singer_id: str = ""):
+    """读取当前报告所属歌手/参考的最近 PracticePlan 状态（reload/界面用）。"""
+    from web import server as srv
+    from web import practice_plan_store
+
+    rep = srv._load_report_for_chat(uid)
+    if not rep:
+        return srv.fail("NOT_FOUND", "这条练习还没有可追问的报告。", 404)
+    srv._assert_session_owner(uid, singer_id or None)
+    return srv.ok(practice_plan_store.status_for_session(uid, singer_id, rep))
 
 
 # 唯一允许 Agent 提议、由用户确认后执行的写操作。

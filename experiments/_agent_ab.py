@@ -82,7 +82,7 @@ def run_single(case: dict, rep: dict, key: str) -> dict:
     baseline_evidence = [{"name": "full_report_baseline", "data": rep}]
     ok, why = verify(ans, ctx, baseline_evidence)
     facts_ok = all(runner.fact_ok(f, ans) for f in exp["facts"])
-    forbid = [f for f in exp["forbid"] if runner.fact_ok(f, strip_denials(ans))]
+    forbid = [f for f in exp["forbid"] if runner.forbid_hit(f, strip_denials(ans))]
     return {
         "id": case["id"], "arm": "single",
         "verify_ok": ok, "verify_why": why,

@@ -101,7 +101,7 @@ def recommend_for(sid: str, limit: int = 3,
                                  max_items=max(1, min(4, int(limit))))
 
 
-def build(sid: str, uid: str = "") -> dict:
+def build(sid: str, uid: str = "", report: dict | None = None) -> dict:
     """`ToolContext.services` 的内容。
 
     一次运行共享一份画像：`get_profile` + `get_recommendations` 都调时
@@ -120,4 +120,19 @@ def build(sid: str, uid: str = "") -> dict:
     def _recommend(sid_in: str, limit: int = 3) -> dict:
         return recommend_for(sid_in, limit, _portrait())
 
-    return {"portrait_brief": _brief, "recommend": _recommend}
+    def _plan_report() -> dict:
+        # 服务器传进来的 rep 已经补过 KTV/练习上下文；MCP 等入口未传时从库加载。
+        return report if isinstance(report, dict) and report else (
+            practice_store.load_report(uid) or {})
+
+    def _plan_proposal(_sid=None) -> dict:
+        from web import practice_plan_store
+        return practice_plan_store.proposal_for_session(uid, sid, _plan_report())
+
+    def _plan_status(_sid=None) -> dict:
+        from web import practice_plan_store
+        return practice_plan_store.status_for_session(uid, sid, _plan_report())
+
+    return {"portrait_brief": _brief, "recommend": _recommend,
+            "practice_plan_proposal": _plan_proposal,
+            "practice_plan_status": _plan_status}

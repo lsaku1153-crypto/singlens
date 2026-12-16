@@ -25,6 +25,9 @@ _ARABIC = re.compile(r"(?<![\d.])([+-]?\d+(?:\.\d+)?)(?![\d.])")
 _CN_DIGITS = "零一二两三四五六七八九"
 _CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
 _CN_NUM = re.compile(r"[零一二两三四五六七八九十百千万]+")
+# “一两个字/三五分钟”是口语的不定数量，不是测量结果；两个字的这类量词
+# 不能走下面的“两位以上中文数字必须检查”的规则（此前会把普通建议误杀）。
+_INDEFINITE_CN = {"一两", "两三", "三五", "六七", "七八", "八九"}
 
 
 def _parse_cn(s: str) -> int | None:
@@ -130,6 +133,8 @@ def unsupported_numbers(text: str, allowed: set[float]) -> list[str]:
         raw = m.group(0)
         # 单个中文数词不查：一次/两句/三遍是量词，不是测量值。
         if len(raw) < 2:
+            continue
+        if raw in _INDEFINITE_CN:
             continue
         v = _parse_cn(raw)
         if v is None:

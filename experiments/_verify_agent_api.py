@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import copy
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -27,13 +28,43 @@ _LOGS: list = []
 GOOD = "第 2 句开头晚了 734 毫秒，先把第一个字单独练五遍。"
 
 
+def _plan_ready_report(rep: dict, devs=(80.0, 70.0)) -> dict:
+    """最小可执行练习卡：用于 PracticePlan 的端到端验收。"""
+    out = copy.deepcopy(rep)
+    out["meta"]["reference_id"] = "REF_TWINKLE_6"
+    out["meta"]["reference_title"] = "小星星"
+    out["segments"] = [
+        {"ref_note_index": i, "pitch_cents_dev": d, "onset_dev_ms": 40.0}
+        for i, d in enumerate(devs)
+    ]
+    out["rhythm"]["tempo_ratio"] = 0.80
+    out["expressiveness"]["dynamic_range"] = 10.0
+    out["expressiveness"]["onset_style"] = 95.0
+    out["practice_card"] = {
+        "available": True, "kind": "pitch_segment", "label": "第 1–2 个音",
+        "focus": "这一小段偏低", "action": "先慢速唱这一小段",
+        "steps": ["先慢速唱这一小段", "再跟原速"],
+        "done": "中位偏差到 30 音分内",
+        "context": {"line_no": 1, "line": "测试歌词", "time": "00:01–00:02"},
+        "segment": {"from": 0, "to": 1, "start_ms": 1000, "end_ms": 2000},
+        "before": {"notes": 2, "pitch_median_abs": 75.0,
+                   "pitch_hit_25": 0.0, "pitch_hit_50": 0.0,
+                   "onset_median": 40.0, "tempo_ratio": 0.80,
+                   "dynamic_range": 10.0},
+        "success": {"metric": "pitch_median_abs", "op": "lte",
+                    "target": 30.0, "unit": "音分",
+                    "label": "中位偏差到 30 音分内"},
+    }
+    return out
+
+
 def chk(ok: bool, name: str, detail: str = "") -> None:
     (OK if ok else FAIL).append(name)
     print(f"  {'[OK]' if ok else '[FAIL]'} {name}" + (f"   {detail}" if detail else ""))
 
 
 def seed() -> tuple[str, str]:
-    from web import practice_store
+    from web import practice_store, practice_plan_store
     rep = json.load(open(os.path.join(ROOT, "tests", "fixtures",
                                      "report_sample.json"), encoding="utf-8"))
     sid = "__TEST__agent_" + uuid.uuid4().hex[:6]
@@ -153,8 +184,9 @@ def stop(*procs) -> None:
 
 
 def main() -> int:
-    from web import practice_store
+    from web import practice_store, practice_plan_store
     sid, uid = seed()
+    extra_uids: list[str] = []
     print(f"  测试身份 {sid} / {uid}")
 
     try:
@@ -305,9 +337,85 @@ def main() -> int:
                 "超限返回 429 RATE_LIMITED", f"HTTP {code} {err.get('code')}")
         finally:
             stop(srv, None)
+
+        print("\n⑦ PracticePlan：提案→确认落库→同参考新报告自动判定→Agent 读取")
+        base_rep = _plan_ready_report(practice_store.load_report(uid))
+        practice_store.save(base_rep, singer_id=sid, session_uid=uid, mode="A",
+                            reference_id="REF_TWINKLE_6", reference_title="小星星",
+                            created_at=time.time())
+        plan_answer = ("先给第 1–2 个音定一个计划：先慢速唱这一小段，"
+                       "目标中位偏差到 30 音分内。请点“开始这个计划”确认；现在还没保存。")
+        script = {"turns": [
+            {"tool_calls": [{"name": "propose_practice_plan", "arguments": {}}]},
+            {"content": plan_answer},
+        ]}
+        srv, llm = start({"SINGLENS_LLM_KEY": "fake-key",
+                          "SINGLENS_LLM_BASE": f"http://127.0.0.1:{PORT_LLM}",
+                          "SINGLENS_LLM_MODEL": "fake-model"}, script)
+        try:
+            if not wait_ready():
+                print("  [FAIL] 计划：服务没起来")
+                raise SystemExit(2)
+            ev = read_sse(uid, "帮我定一个下一遍练习计划", sid)
+            done = ev[-1]["data"] if ev else {}
+            prop = done.get("plan_proposal") or {}
+            chk(done.get("mode") == "agent", "计划提案：回答通过校验", str(done.get("mode")))
+            chk(prop.get("target", {}).get("label") == "第 1–2 个音",
+                "done 带回计划提案（未保存）", str(prop.get("target")))
+            chk(prop.get("success", {}).get("target") == 30.0,
+                "提案带可量化成功标准", str(prop.get("success")))
+            chk(len(practice_plan_store.list_plans(sid)) == 0,
+                "计划提案本身没有落库（等用户确认）")
+            code, body = _post_json(f"/api/session/{uid}/agent/plan/start",
+                                    {"singer_id": sid})
+            plan = (body.get("data") or {}).get("plan") or {}
+            chk(code == 200 and plan.get("status") == "active",
+                "用户确认后计划落库 active", f"HTTP {code} {plan.get('status')}")
+            chk(plan.get("plan_id", "").startswith("pp_"),
+                "计划有稳定 plan_id", plan.get("plan_id"))
+        finally:
+            stop(srv, llm)
+
+        uid2 = "sess_" + uuid.uuid4().hex[:10]
+        extra_uids.append(uid2)
+        rep2 = _plan_ready_report(base_rep, devs=(20.0, 10.0))
+        practice_store.save(rep2, singer_id=sid, session_uid=uid2, mode="A",
+                            reference_id="REF_TWINKLE_6", reference_title="小星星",
+                            created_at=time.time() + 1.0)
+        status_body = (practice_plan_store.get_plan(plan.get("plan_id")) or {})
+        chk(status_body.get("status") == "passed"
+            and (status_body.get("latest_attempt") or {}).get("passed") is True,
+            "同参考新报告保存后自动判定 passed",
+            str((status_body.get("latest_attempt") or {}).get("passed")))
+        after_answer = "上次计划已达标：第 1–2 个音的中位偏差从 75 降到 15 音分以内。接下来回最新报告看下一步。"
+        script = {"turns": [
+            {"tool_calls": [{"name": "get_practice_plan_status", "arguments": {}}]},
+            {"content": after_answer},
+        ]}
+        srv, llm = start({"SINGLENS_LLM_KEY": "fake-key",
+                          "SINGLENS_LLM_BASE": f"http://127.0.0.1:{PORT_LLM}",
+                          "SINGLENS_LLM_MODEL": "fake-model"}, script)
+        try:
+            if not wait_ready():
+                print("  [FAIL] 计划复测：服务没起来")
+                raise SystemExit(2)
+            ev = read_sse(uid2, "上次的练习计划怎么样，达标了吗？", sid)
+            got = ev[-1]["data"] if ev else {}
+            chk(got.get("mode") == "agent" and "达标" in (got.get("answer") or ""),
+                "Agent 能读取计划并说明达标", str(got.get("mode")))
+            with urllib.request.urlopen(
+                    f"{BASE}/api/session/{uid2}/agent/plan?singer_id={sid}",
+                    timeout=10) as r:
+                get_body = json.loads(r.read().decode("utf-8"))
+            chk((get_body or {}).get("data", {}).get("plan", {}).get("status") == "passed",
+                "GET 计划状态返回 passed")
+        finally:
+            stop(srv, llm)
     finally:
         try:
             practice_store.delete_session(uid)
+            for x in extra_uids:
+                practice_store.delete_session(x)
             practice_store.delete_singer(sid)
         except Exception as e:  # noqa: BLE001
             print(f"  [warn] 清理失败：{e}")

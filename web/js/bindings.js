@@ -2644,6 +2644,46 @@ function initCoachChat(root, rep, uid, pager, source) {
         });
         box.appendChild(wrap);
       }
+      // PracticePlan：模型只生成提案；用户点「开始这个计划」才通过端点落库。
+      if (m.plan_proposal && m.plan_proposal.target) {
+        const pp = m.plan_proposal;
+        const wrap = document.createElement('div');
+        wrap.className = 'ask-plan';
+        const head = document.createElement('div');
+        head.className = 'ask-plan-head';
+        head.textContent = `下一遍计划 · ${pp.target.label || '当前目标'}`;
+        const bodyText = document.createElement('div');
+        bodyText.className = 'ask-plan-body';
+        const goal = (pp.success && pp.success.label) || '';
+        bodyText.textContent = `${pp.action || '按这一段的动作练'}${goal ? '；目标：' + goal : ''}`;
+        const row = document.createElement('div');
+        row.className = 'ask-plan-actions';
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'btn dark';
+        go.textContent = '开始这个计划';
+        const msg = document.createElement('span');
+        msg.className = 'ask-plan-msg';
+        go.onclick = async () => {
+          if (typeof source.startPracticePlan !== 'function') {
+            msg.textContent = '当前数据源不支持 PracticePlan。';
+            return;
+          }
+          go.disabled = true;
+          try {
+            await source.startPracticePlan(uid);
+            go.textContent = '计划已开始';
+            wrap.classList.add('on');
+            msg.textContent = '已保存。请用同一首参考完整重唱一遍；新报告保存后会自动判定。';
+          } catch (e) {
+            go.disabled = false;
+            msg.textContent = `没开始：${(e && e.message) || e}`;
+          }
+        };
+        row.append(go, msg);
+        wrap.append(head, bodyText, row);
+        box.appendChild(wrap);
+      }
       // 明确保存：不自动记录聊天；用户点了“记住”才写画像。
       const remember = document.createElement('button');
       remember.type = 'button';
@@ -2770,6 +2810,7 @@ function initCoachChat(root, rep, uid, pager, source) {
         followups: Array.isArray(r.followups) ? r.followups.slice(0, 3) : [],
         remember_candidates: Array.isArray(r.remember_candidates)
           ? r.remember_candidates.slice(0, 2) : [],
+        plan_proposal: r.plan_proposal || null,
         practice: r.practice || null,
         mode: r.mode || '',
         scope: r.scope || 'report',

@@ -36,7 +36,7 @@ intent 后替它选好，默认取最弱句。问法不同不等于证据不同�
 
 ## 工具层（T1，2026-11-12）
 
-`analysis/agent/` 下 9 个工具，全部薄封装 `analysis/` 已有的确定性函数：
+`analysis/agent/` 下共 11 个工具（原 9 个 + 2026-12-16 PracticePlan 的 2 个）。前 9 个薄封装 `analysis/` 已有的确定性函数；计划工具通过 `ToolContext.services` 注入，不直接 import web/DB：
 
 | 工具 | 参数 | 回答什么 |
 |---|---|---|
@@ -49,11 +49,38 @@ intent 后替它选好，默认取最弱句。问法不同不等于证据不同�
 | `get_profile` | — | 自述目标/偏好/舒适区/倾向 |
 | `get_recommendations` | `limit` | 接下来唱什么 |
 | `propose_preference` | `text` | 提议记住偏好（不落库） |
+| `propose_practice_plan` | — | 从当前报告的量化练习卡生成 PracticePlan 提案（不落库，等用户确认） |
+| `get_practice_plan_status` | — | 当前歌手/参考的最近计划状态、复测 before/after、passed、尝试次数与 next_action |
 
 - schema 合计 3317 bytes，随每次请求发出；
 - 单工具结果上限 4 KB，超出砍列表并标 `truncated:true`；
 - 「不存在」不是错误：`get_phrase(99)` 返回 `found:false`，模型才能如实说没有；
-- 9 个工具的单测在 `tests/agent/`，`pytest tests -q`（含平台层单测）。
+- 11 个工具的单测与平台层计划测试在 `tests/`，`pytest tests -q`（2026-12-16 为 175 项全过）。
+
+### PracticePlan 闭环（2026-12-16）
+
+状态不是浏览器里的临时变量，也不是模型自己记的：
+`practice_plan_state`（SQLite）保存 `plan_id / singer_id / reference_id / baseline_uid / status / plan_json / attempts_json`。
+
+```
+当前报告卡（可量化目标段 from..to、before、成功标准）
+        │  propose_practice_plan（工具只返回提案，saved=false）
+        ▼
+用户点「开始这个计划」→ POST /api/session/{uid}/agent/plan/start（用户确认，不接受客户端传分数）
+        │  start_plan: active，并把同歌手/同参考的旧 active 标为 superseded
+        ▼
+同歌手、同参考的新报告保存 → practice_store.save → on_report_saved
+        │  在同一参考音段 from..to 复算：pitch_median_abs / onset_median / tempo_ratio / dynamic_range
+        ├─ 达标 → passed
+        └─ 未达标/没测到 → 保留 active，追加一次 attempt（含 before/after/delta/passed 三值）
+        ▼
+Agent get_practice_plan_status → 只解释服务端 latest_attempt.passed 与 next_action
+```
+
+- **只比同参考**：不同 `reference_id` 不自动比较（包括微练习新建的短模板）。要重测，需用同一首歌/模板再唱一遍同一参考。
+- **不是模型评分**：达标判定在 `analysis/practice_progress.py`，与现有测量口径一致；模型只能解释状态。`propose` / 开始端点均从服务端当前报告重新生成计划，不能注入目标/分数。
+- **隐私/删除**：计划不保存歌词原文；删会话/歌手/清空时同步删计划或移除 attempt；`GET /api/session/{uid}/agent/plan` 走 `/api/session` 登录与归属校验。
+- **诚实边界**：闭环做的是“可量化的小段目标 → 同参考复测 → 状态更新”，不是自动改教学策略；连续未达标时 `next_action` 建议缩小片段/放慢并让用户确认新计划。无真人效果对照时，不能把 `passed` 说成整体水平提升。
 
 ## 循环与校验（T2，2026-11-12）
 
@@ -318,6 +345,7 @@ verify 的分句否定、数值取整、提示词工具选择与可接受链后�
 | T9 文档与演示 | ✅ 2026-11-12 |
 | T10 流式 / 连接复用 / 限流 / 报告页接入 / 形状评测 / 真实歌曲 holdout | ✅ 2026-11-14（143 单测；API 21/21；控制台 18/18；报告页 15/15；holdout 10/10） |
 | T11 可信输出链路加固 | ✅ 2026-12-16（缓冲后过校验才交付；证据只认本轮工具返回；时间正则/缺句否定/工具配对/取消与并发位修复；**154 单测**；API 21/21；离线 60/60；在线单次 56/56；holdout 10/10） |
+| T12 PracticePlan 闭环 | ✅ 2026-12-16（服务端提案→确认→同参考新报告自动复测→Agent 读取；**175 单测**；API 30/30；离线 60/60；浏览器确认按钮冒烟通过） |
 
 ## 环境
 

@@ -1530,6 +1530,14 @@ body[data-screen="s1"] .rail .sq{background:var(--acc)}
   padding:2px 3px 2px 7px;font-size:10.5px;color:var(--ink2)}
 .ask-pref.on{border-color:var(--good)}
 .ask-pref .btn{font-size:9.5px;padding:2px 6px}
+.ask-plan{margin-top:10px;padding:9px 11px;border:1px solid var(--line2);
+  background:rgba(255,255,255,.48);display:flex;flex-direction:column;gap:6px}
+.ask-plan.on{border-color:var(--good)}
+.ask-plan-head{font-weight:700;font-size:11.5px;color:var(--ink1)}
+.ask-plan-body{font-size:11px;line-height:1.6;color:var(--ink2)}
+.ask-plan-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ask-plan-actions .btn{font-size:10px;padding:5px 10px}
+.ask-plan-msg{font-size:10px;color:var(--ink3)}
 .ask-follow-label{align-self:center;font:10px/1.4 "Plex Mono","Noto Sans SC",monospace;
   color:var(--ink4);margin-right:2px}
 .ask-advice{margin-top:10px;border-left:2px solid var(--line2);

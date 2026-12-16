@@ -158,6 +158,46 @@ function addProposals(list) {
   current.box.appendChild(box);
 }
 
+/** PracticePlan：模型只给提案，按钮把确认后的“开始计划”送到服务端落库。 */
+function addPlanProposal(plan) {
+  if (!current || !plan || !plan.target) return;
+  const box = el('div', 'remember');
+  box.appendChild(el('div', 'remember-label',
+    `下一遍计划：${plan.target.label || '当前目标'}（尚未保存）`));
+  const row = el('div', 'remember-row');
+  row.appendChild(el('span', 'remember-text',
+    `${plan.action || '按这一段的动作练'}${plan.success && plan.success.label ? '；目标：' + plan.success.label : ''}`));
+  const yes = el('button', 'chip', '开始这个计划');
+  yes.type = 'button';
+  const status = el('span', 'meta dim', '');
+  yes.onclick = async () => {
+    yes.disabled = true;
+    try {
+      const res = await fetch(`/api/session/${encodeURIComponent(uid)}/agent/plan/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ singer_id: getSingerId() || '' }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json();
+          detail = (body && body.message) || (body.error && body.error.message) || detail;
+        } catch { /* 非 JSON 保留状态码 */ }
+        throw new Error(detail);
+      }
+      yes.textContent = '计划已开始';
+      status.textContent = '已保存。请用同一首参考完整重唱一遍；新报告生成后会自动判定。';
+    } catch (e) {
+      yes.disabled = false;
+      status.textContent = `没开始：${(e && e.message) || e}`;
+    }
+  };
+  row.append(yes, status);
+  box.appendChild(row);
+  current.box.appendChild(box);
+}
+
 function addAnswer(data) {
   if (!current) return;
   if (current.thinking && current.thinking.isConnected) {
@@ -193,6 +233,7 @@ function addAnswer(data) {
       `退规则版原因：${String(data.verify_reason).slice(0, 120)}`));
   }
   addProposals(data.proposals);
+  if (data.plan_proposal) addPlanProposal(data.plan_proposal);
   scrollToEnd();
 }
 

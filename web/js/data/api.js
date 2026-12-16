@@ -345,6 +345,7 @@ export class ApiSource extends DataSource {
       evidence: (Array.isArray(d.evidence) ? d.evidence : [])
         .map((label) => ({ label })),
       remember_candidates: Array.isArray(d.proposals) ? d.proposals : [],
+      plan_proposal: d.plan_proposal || null,
       practice: d.practice ? {} : null,
       followups: [],
       suggestions: [],
@@ -362,6 +363,13 @@ export class ApiSource extends DataSource {
       action: 'save_preference',
       singer_id: getSingerId(),
       text,
+    });
+  }
+
+  /** 用户点「开始这个计划」后才落库 PracticePlan；不接受客户端传的分数/目标。 */
+  startPracticePlan(uid) {
+    return req('POST', `/session/${encodeURIComponent(uid)}/agent/plan/start`, {
+      singer_id: getSingerId(),
     });
   }
 

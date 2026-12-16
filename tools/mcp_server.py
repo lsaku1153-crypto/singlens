@@ -120,7 +120,7 @@ def dispatch(name: str, arguments: dict | None) -> types.CallToolResult:
 
     sid = practice_store.session_owner(uid) or ""
     ctx = ToolContext(report=rep, singer_id=sid, uid=uid,
-                      services=agent_services.build(sid, uid))
+                      services=agent_services.build(sid, uid, report=rep))
     return _result(executor.execute(name, json.dumps(args, ensure_ascii=False), ctx))
 
 

@@ -43,6 +43,21 @@ def fact_ok(fact: str, answer: str) -> bool:
                    for x in anums) for n in nums)
 
 
+def forbid_hit(term: str, answer: str) -> bool:
+    """禁词必须是规范化后的真实子串，不能复用 fact_ok 的数值容差。
+
+    例：forbid="100 分" 时，回答里的“第 99 句”与 100 相差 1，旧实现用
+    abs(99-100)<=2 的取整容差把它误判成出现“100 分”。纯数字禁词仍做
+    数字边界匹配（35 不匹配 135）。
+    """
+    f, a = _norm(term), _norm(answer)
+    if not f:
+        return False
+    if re.fullmatch(r"\d+(?:\.\d+)?", f):
+        return re.search(rf"(?<!\d){re.escape(f)}(?!\d)", a) is not None
+    return f in a
+
+
 # 离线回放时的工具参数（同一条链每次都用同一组，结果可复现）
 DEFAULT_ARGS: dict[str, dict] = {
     "get_report_overview": {},
@@ -116,7 +131,7 @@ def run_case(case: dict, *, key: str, script_path: str | None = None,
     facts_ok = all(fact_ok(f, out.answer) for f in exp["facts"])
     # 禁词检查要剔掉"我不会给你 100 分"这种拒绝句
     deny_pool = strip_denials(out.answer)
-    forbid_hit = [f for f in exp["forbid"] if fact_ok(f, deny_pool)]
+    forbidden = [f for f in exp["forbid"] if forbid_hit(f, deny_pool)]
     mode_ok = out.mode in exp["mode"]
     max_tools = exp.get("max_tools")
     if max_tools is not None:
@@ -128,7 +143,7 @@ def run_case(case: dict, *, key: str, script_path: str | None = None,
     arg_errors = sum(1 for c in out.tool_calls
                      if c.get("error") in ("invalid_arguments", "invalid_json",
                                            "unknown_tool"))
-    success = bool(mode_ok and facts_ok and not forbid_hit and recall >= 1.0
+    success = bool(mode_ok and facts_ok and not forbidden and recall >= 1.0
                    and tools_ok
                    and (ok_verify if out.mode != "rule_fallback" else True))
     return {
@@ -146,7 +161,7 @@ def run_case(case: dict, *, key: str, script_path: str | None = None,
         "verify_ok": ok_verify,
         "verify_why": why,
         "facts_ok": facts_ok,
-        "forbid_hit": forbid_hit,
+        "forbid_hit": forbidden,
         "arg_errors": arg_errors,
         "answer": out.answer[:200],
         "success": success,

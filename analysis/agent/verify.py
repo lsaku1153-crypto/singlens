@@ -67,6 +67,10 @@ _SENTENCE = re.compile(r"[^。！？；\n]+")
 _DENIAL_BEFORE = re.compile(
     r"(?:没有|不存在|无|查不到|找不到|没测到|未测到|没查到|未查到|"
     r"没找到|未找到|缺少|不含|不包含|未包含)\s*[“\"「]?\s*$")
+_DENIAL_CANNOT_BEFORE = re.compile(
+    r"(?:没法|无法|不能)(?:告诉你|回答你|和你说|跟你说|给你|回答|判断|评价|评估|确认|"
+    r"查到|说出|提供|谈|说)?"
+    r"\s*[“\"「]?\s*$")
 _DENIAL_AFTER = re.compile(
     r"^[”\"」]?\s*(?:[^。！？；，,\n]{0,16}?)(?:不存在|没测到|未测到|没查到|"
     r"查不到|找不到|没找到|未找到|缺少|没有数据|没有分数|没有结果|没有句级|"
@@ -231,7 +235,8 @@ def _line_ref_failure(text: str, lines: set[int]) -> str:
                 continue
             before = chunk[:m.start()][-24:]
             after = chunk[m.end():m.end() + 28]
-            if _DENIAL_BEFORE.search(before) or _DENIAL_AFTER.search(after):
+            if (_DENIAL_BEFORE.search(before) or _DENIAL_CANNOT_BEFORE.search(before)
+                    or _DENIAL_AFTER.search(after)):
                 continue
             return f"引用了不存在的第 {n} 句"
     return ""

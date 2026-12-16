@@ -12,7 +12,7 @@ def _payload(result) -> dict:
 def test_tool_specs_include_session_uid():
     tools = mcp_server.tool_specs()
     names = [t.name for t in tools]
-    assert len(names) == 10          # 9 个分析工具 + list_sessions
+    assert len(names) == 12          # 11 个分析/计划工具 + list_sessions
     assert "list_sessions" in names
     spec = next(t for t in tools if t.name == "get_phrase")
     props = spec.input_schema["properties"]

@@ -3853,7 +3853,7 @@ def _agent_context(uid: str, rep: dict, singer_id: str):
 
     sid = singer_id or (getattr(SESSIONS.get(uid), "singer_id", "") or "")
     return ToolContext(report=rep, singer_id=sid, uid=uid,
-                       services=agent_services.build(sid, uid))
+                       services=agent_services.build(sid, uid, report=rep))
 
 
 

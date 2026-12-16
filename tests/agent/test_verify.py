@@ -39,6 +39,12 @@ def test_rejects_fabricated_chinese_number(ctx):
     assert not ok, "中文两位数字也要拦"
 
 
+def test_indefinite_colloquial_quantifier_is_not_treated_as_measurement(ctx):
+    """“一两个字/三五分钟”是口语量词，不应按测量数字误杀。"""
+    ok, why = verify("你告诉我那句里的一两个字，我再帮你定位下一句。", ctx, [])
+    assert ok, why
+
+
 def test_rejects_missing_line(ctx):
     ok, why = verify("第 99 句还要再练。", ctx, [])
     assert not ok
@@ -245,6 +251,13 @@ def test_second_denial_wording_for_missing_line_is_allowed(ctx):
     """live v3：同一段里"没有第 99 句"+"第 99 句我查不到"仍是诚实否定。"""
     ans = ("这一遍没有第 99 句。这份报告一共只有 2 句，而且做的是逐音对齐，"
            "没有句级分数，所以“第 99 句”我查不到，也不能拿别的句子来顶替。")
+    ok, why = verify(ans, ctx, [])
+    assert ok, why
+
+
+def test_cannot_give_details_before_missing_line_is_allowed(ctx):
+    ans = ("这份报告没有第 99 句，所以我没法告诉你“第 99 句唱得怎么样”。"
+           "我也没法给你第 99 句的细节。")
     ok, why = verify(ans, ctx, [])
     assert ok, why
 

@@ -128,6 +128,22 @@ CREATE TABLE IF NOT EXISTS app_profile (
     comfort_json    TEXT,          -- 舒适音区自测结果（主观，不是声域）
     updated_at      REAL
 );
+
+-- PracticePlan 闭环（2026-12-16）：从一份有可量化成功标准的报告卡生成计划；
+-- 用户确认后才落库，后续同歌手+同参考的报告会自动复测并更新状态。
+CREATE TABLE IF NOT EXISTS practice_plan_state (
+    plan_id        TEXT PRIMARY KEY,
+    singer_id      TEXT NOT NULL,
+    reference_id   TEXT,
+    baseline_uid   TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'active',   -- active | passed | superseded
+    plan_json      TEXT NOT NULL,
+    attempts_json  TEXT NOT NULL DEFAULT '[]',
+    created_at     REAL NOT NULL,
+    updated_at     REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_practice_plan_singer_ref
+    ON practice_plan_state(singer_id, reference_id, status, created_at);
 """
 
 
@@ -241,6 +257,7 @@ def save(report: dict, *, singer_id: str, session_uid: str, mode: str,
         v = (d or {}).get(k)
         return None if v is None else float(v)
 
+    ts = float(created_at if created_at is not None else time.time())
     con = connect()
     try:
         con.execute(
@@ -256,7 +273,7 @@ def save(report: dict, *, singer_id: str, session_uid: str, mode: str,
              reference_id or meta.get("reference_id"),
              reference_title or meta.get("reference_title"),
              template_id, retry_of_uid,
-             float(created_at if created_at is not None else time.time()),
+             ts,
              (meta.get("duration_ms") if meta.get("duration_ms") is not None else None),
              g(r, "total"), g(p, "score"), g(rh, "score"), g(ex, "score"),
              g(meta, "pitch_offset_semitones"), g(rh, "tempo_ratio"),
@@ -273,6 +290,17 @@ def save(report: dict, *, singer_id: str, session_uid: str, mode: str,
         con.commit()
     finally:
         con.close()
+    # 新报告落库后自动复测该歌手、该参考的进行中计划。计划服务只读/更新自己的表；
+    # 失败不应影响练习记录保存（报告先算出来最重要，计划可重试）。
+    ref_id = reference_id or meta.get("reference_id")
+    if ref_id:
+        try:
+            from web import practice_plan_store
+            practice_plan_store.on_report_saved(
+                r, session_uid=session_uid, singer_id=singer_id,
+                reference_id=ref_id, created_at=ts)
+        except Exception as e:  # noqa: BLE001
+            print(f"[SingLens] ⚠️ 自动复测练习计划失败：{e}")
 
 
 def load_report(session_uid: str) -> Optional[dict]:
@@ -558,6 +586,8 @@ def delete_singer(singer_id: str) -> dict:
                             (singer_id,)).rowcount
         n_profile = con.execute("DELETE FROM app_profile WHERE singer_id=?",
                                 (singer_id,)).rowcount
+        n_plans = con.execute("DELETE FROM practice_plan_state WHERE singer_id=?",
+                              (singer_id,)).rowcount
         n_singer = con.execute("DELETE FROM app_singer WHERE singer_id=?",
                                (singer_id,)).rowcount
         con.commit()
@@ -566,6 +596,7 @@ def delete_singer(singer_id: str) -> dict:
     _cleanup_backing()
     return {"sessions_deleted": n_sess, "templates_deleted": n_tpl,
             "profile_deleted": n_profile,
+            "plans_deleted": n_plans,
             "singer_rows_deleted": n_singer}
 
 
@@ -734,6 +765,27 @@ def delete_session(session_uid: str) -> dict:
             (session_uid,)).rowcount
         cur = con.execute("DELETE FROM practice_session WHERE session_uid=?",
                           (session_uid,))
+        # PracticePlan 里可能保存了这一段的目标/后续复测：基准会话删了就把计划
+        # 一起删；作为某次复测的记录则从 attempts 中剔除，不留用户数据。
+        plans = con.execute(
+            "SELECT plan_id, baseline_uid, attempts_json FROM practice_plan_state"
+        ).fetchall()
+        for pr in plans:
+            if pr["baseline_uid"] == session_uid:
+                con.execute("DELETE FROM practice_plan_state WHERE plan_id=?",
+                            (pr["plan_id"],))
+                continue
+            try:
+                at = json.loads(pr["attempts_json"] or "[]")
+            except (TypeError, ValueError):
+                at = []
+            at2 = [a for a in at if isinstance(a, dict)
+                   and a.get("session_uid") != session_uid]
+            if len(at2) != len(at):
+                con.execute(
+                    "UPDATE practice_plan_state SET attempts_json=?, updated_at=? "
+                    "WHERE plan_id=?",
+                    (json.dumps(at2, ensure_ascii=False), time.time(), pr["plan_id"]))
         con.commit()
         res = {"deleted": cur.rowcount > 0, "templates_deleted": tpl}
     finally:
@@ -829,17 +881,20 @@ def purge(singer_id: Optional[str] = None) -> dict:
                               (singer_id,)).rowcount
             prof = con.execute("DELETE FROM app_profile WHERE singer_id=?",
                                (singer_id,)).rowcount
+            plans = con.execute("DELETE FROM practice_plan_state WHERE singer_id=?",
+                                (singer_id,)).rowcount
         else:
             cur = con.execute("DELETE FROM practice_session")
             tpl = con.execute("DELETE FROM template").rowcount
             prof = con.execute("DELETE FROM app_profile").rowcount
+            plans = con.execute("DELETE FROM practice_plan_state").rowcount
         con.commit()
         n = cur.rowcount
     finally:
         con.close()
     _cleanup_backing()
     return {"sessions_deleted": n, "templates_deleted": tpl,
-            "profile_deleted": prof}
+            "profile_deleted": prof, "plans_deleted": plans}
 
 
 def purge_recordings(dir_path: str) -> dict:

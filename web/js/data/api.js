@@ -295,7 +295,8 @@ export class ApiSource extends DataSource {
    *   evidence            ← 本次真正调过的工具标签
    *   remember_candidates ← propose_preference 的候选（仍要用户点「记住」）
    *   mode                ← agent / agent_repair / rule_fallback
-   * 报告页也逐字渲染 `delta`（与 /agent 控制台同一套 SSE）；工具调用不上屏。
+   * 报告页也渲染 `delta`（与 /agent 控制台同一套 SSE）；工具调用不上屏。
+   * 2026-12-16 起 delta 是校验后的最终答案块，不是模型原始 token。
    */
   async coachChat(uid, message, history = [], focus = null, opts = {}) {
     const hint = (focus && typeof focus.line_no === 'number')

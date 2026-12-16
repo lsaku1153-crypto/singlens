@@ -1,0 +1,109 @@
+{
+  "session_uid": "sess_shape_phrases",
+  "singer_id": "S1",
+  "total": 68.4,
+  "pitch": {"score": 72.1, "accuracy": -31.5, "stability": 96.8},
+  "rhythm": {
+    "score": 61.2,
+    "basis": "phrase",
+    "accuracy": 88.4,
+    "stability": 120.6,
+    "tempo_ratio": 1.008,
+    "phrase": {
+      "method": "phrase",
+      "score": 61.2,
+      "phrases": [
+        {"line_index": 0, "text": "你问我爱你有多深", "from": 0, "to": 7,
+         "score": 78.5, "start_ms": 3000, "end_ms": 9000,
+         "start_dev_ms": 120.0, "duration_ratio": 1.02,
+         "residual_ms": 85.0, "matched_notes": 8},
+        {"line_index": 1, "text": "我爱你有几分", "from": 8, "to": 14,
+         "score": 72.0, "start_ms": 9500, "end_ms": 13000,
+         "start_dev_ms": 210.0, "duration_ratio": 0.95,
+         "residual_ms": 140.0, "matched_notes": 7},
+        {"line_index": 2, "text": "我的情也真", "from": 15, "to": 21,
+         "score": 55.0, "start_ms": 13500, "end_ms": 17000,
+         "start_dev_ms": 420.0, "duration_ratio": 0.88,
+         "residual_ms": 180.0, "matched_notes": 7},
+        {"line_index": 3, "text": "我的爱也真", "from": 22, "to": 28,
+         "score": 66.5, "start_ms": 17500, "end_ms": 21000,
+         "start_dev_ms": 180.0, "duration_ratio": 0.97,
+         "residual_ms": 120.0, "matched_notes": 7},
+        {"line_index": 4, "text": "月亮代表我的心", "from": 29, "to": 37,
+         "score": 81.0, "start_ms": 21500, "end_ms": 26000,
+         "start_dev_ms": 90.0, "duration_ratio": 1.03,
+         "residual_ms": 75.0, "matched_notes": 9},
+        {"line_index": 5, "text": "轻轻的一个吻", "from": 38, "to": 44,
+         "score": 70.0, "start_ms": 26500, "end_ms": 30000,
+         "start_dev_ms": 150.0, "duration_ratio": 0.99,
+         "residual_ms": 110.0, "matched_notes": 7}
+      ]
+    }
+  },
+  "expressiveness": {"score": 58.0},
+  "ktv": {
+    "version": 3, "score": 68.4, "pitch_score": 72.1, "rhythm_score": 61.2,
+    "pitch_tolerance_cents": 50.0, "rhythm_tolerance_ms": 100.0,
+    "pitch_weight": 0.7, "notes": 45
+  },
+  "meta": {
+    "mode": "E",
+    "reference_title": "月亮代表我的心 · 原唱参考",
+    "reference_source": "song_vocal",
+    "reference_lyrics_count": 6,
+    "reference_notes": 45,
+    "transpose": 0,
+    "align": {"align_ratio": 0.86, "aligned": 42, "total": 48}
+  },
+  "segments": [
+    {"ref_note_index": 0, "start_ms": 3000, "end_ms": 3700,
+     "pitch_cents_dev": 40.0, "onset_dev_ms": 120.0},
+    {"ref_note_index": 1, "start_ms": 3700, "end_ms": 4400,
+     "pitch_cents_dev": 62.0, "onset_dev_ms": 90.0},
+    {"ref_note_index": 2, "start_ms": 4400, "end_ms": 5200,
+     "pitch_cents_dev": 35.0, "onset_dev_ms": 70.0},
+    {"ref_note_index": 15, "start_ms": 13500, "end_ms": 14200,
+     "pitch_cents_dev": 90.0, "onset_dev_ms": 420.0},
+    {"ref_note_index": 16, "start_ms": 14200, "end_ms": 15000,
+     "pitch_cents_dev": 55.0, "onset_dev_ms": 380.0},
+    {"ref_note_index": 17, "start_ms": 15000, "end_ms": 15800,
+     "pitch_cents_dev": 42.0, "onset_dev_ms": 300.0},
+    {"ref_note_index": 29, "start_ms": 21500, "end_ms": 22300,
+     "pitch_cents_dev": 18.0, "onset_dev_ms": 90.0},
+    {"ref_note_index": 30, "start_ms": 22300, "end_ms": 23100,
+     "pitch_cents_dev": 25.0, "onset_dev_ms": 60.0}
+  ],
+  "problems": [
+    {"kind": "PITCH", "start_ms": 13500, "end_ms": 17000,
+     "note_range": [15, 21], "severity": "HIGH",
+     "headline": "第 16–22 个音",
+     "detail": "这一段整体偏高约 42 音分。",
+     "median": 42.0, "max_abs": 90.0}
+  ],
+  "practice_card": {
+    "available": true,
+    "kind": "pitch_segment",
+    "label": "第 3 句",
+    "context": {"line_no": 3, "line": "我的情也真",
+                "line_from": 15, "line_to": 21},
+    "segment": {"start_ms": 13500, "end_ms": 17000},
+    "duration_ms": 3500
+  },
+  "practice_plan": {
+    "kind": "pitch_segment",
+    "label": "第 3 句",
+    "context": {"line_no": 3, "line": "我的情也真",
+                "line_from": 15, "line_to": 21}
+  },
+  "beat_diagnostic": {
+    "hit_rate": 71.2,
+    "phase_ms": -28.0,
+    "stability_ms": 118.0,
+    "tempo_bpm": 78.0,
+    "active_beats": 40,
+    "worst_bars": [
+      {"bar": 18, "start_ms": 38000, "hit_beats": 2,
+       "active_beats": 4, "hit_rate": 50.0, "mean_offset_ms": -95.0}
+    ]
+  }
+}

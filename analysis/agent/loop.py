@@ -44,8 +44,10 @@ def _call_id(tc: dict, step: int, i: int) -> str:
     return str(tc.get("id") or "").strip() or f"call_{step}_{i}"
 
 
-def _assistant_with_calls(msg: dict, step: int) -> dict:
+def _assistant_with_calls(msg: dict, step: int,
+                          tool_calls: list[dict] | None = None) -> dict:
     """回填时必须原样带上 tool_calls（id/name/arguments），否则 tool 结果对不上号。"""
+    raw_calls = msg.get("tool_calls") if tool_calls is None else tool_calls
     return {
         "role": "assistant",
         "content": msg.get("content") or "",
@@ -56,7 +58,7 @@ def _assistant_with_calls(msg: dict, step: int) -> dict:
                 "name": (tc.get("function") or {}).get("name") or "",
                 "arguments": (tc.get("function") or {}).get("arguments") or "{}",
             },
-        } for i, tc in enumerate(msg.get("tool_calls") or [])],
+        } for i, tc in enumerate(raw_calls or [])],
     }
 
 
@@ -121,7 +123,7 @@ def _legacy_call(msg: dict, step: int) -> list[dict]:
 
 def run(ctx: ToolContext, question: str, history: list | None = None,
         *, key: str = "", budget: Budget | None = None,
-        emit=None, rule_answer: str = "") -> RunResult:
+        emit=None, rule_answer: str = "", cancel_event=None) -> RunResult:
     budget = budget or Budget()
     run_id = "run_" + uuid.uuid4().hex[:12]
     t0 = time.time()
@@ -131,12 +133,15 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
     seen: dict[tuple, int] = {}          # (工具名, 原样参数) → 次数
     verify_reason = ""
     rejected = ""
-    first_delta_at: list[float] = []
+    first_delta_ms: int | None = None
 
     messages: list[dict] = build_messages(question, history)
 
     def _remaining() -> float:
         return budget.deadline_s - (time.time() - t0)
+
+    def _cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
 
     def _emit(event: str, data: dict) -> None:
         if callable(emit):
@@ -145,18 +150,14 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
             except Exception:  # noqa: BLE001 —— 前端断了不该中断运行
                 pass
 
-    def _on_delta(text: str) -> None:
-        # 内容增量：SSE 边生成边推。如果这一轮最后是 tool_calls，前端会在
-        # `done` 时用最终答案替换掉这些临时文本。
-        if not first_delta_at:
-            first_delta_at.append(time.time())
-        _emit("delta", {"text": text})
-
     stop = "answered"
     answer = ""
     used_steps = 0
 
     while used_steps < budget.max_steps:
+        if _cancelled():
+            stop = "cancelled"
+            break
         remaining = _remaining()
         if remaining <= _MIN_SLICE_S:
             stop = "deadline"
@@ -174,13 +175,15 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
                 tool_choice="auto", thinking=thinking,
                 max_tokens=budget.max_tokens_per_turn,
                 key=key, timeout=timeout, retries=retries,
-                on_delta=_on_delta,
                 deadline_at=t0 + budget.deadline_s)
         except Exception as e:  # noqa: BLE001 —— 网络/HTTP 错误都走同一条降级
             stop = "llm_error"
             steps.append({"type": "error", "detail": str(e)[:200]})
             break
 
+        if _cancelled():
+            stop = "cancelled"
+            break
         _add_usage(usage, resp)
         msg = _message(resp)
         used_steps += 1
@@ -195,14 +198,24 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
                 # 实际是模型没给答案、被规则版兜住了。
                 stop = "empty_answer"
                 steps.append({"type": "empty", "step": used_steps})
-                _emit("answer", {"chars": 0})
                 break
             steps.append({"type": "answer", "step": used_steps,
                           "chars": len(answer)})
-            _emit("answer", {"chars": len(answer)})
             break
 
-        messages.append(_assistant_with_calls(msg, used_steps))
+        # 预算只够执行本轮的一部分调用时，assistant 回填也必须同步截断。
+        # 否则它会声明 10 个 tool_calls 却只有 3 个 tool 回复，严格按 OpenAI
+        # 协议校验的提供方会直接 400，强制收口永远拿不到答案。
+        remaining_slots = budget.max_tool_calls - len(calls)
+        if remaining_slots <= 0:
+            stop = "budget_tools"
+            break
+        dropped = max(0, len(tool_calls) - remaining_slots)
+        if dropped:
+            tool_calls = tool_calls[:remaining_slots]
+            steps.append({"type": "budget_truncated", "step": used_steps,
+                          "dropped": dropped})
+        messages.append(_assistant_with_calls(msg, used_steps, tool_calls))
         budget_hit = False
         for i, tc in enumerate(tool_calls):
             name = (tc.get("function") or {}).get("name") or ""
@@ -245,8 +258,10 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
 
     # 预算耗尽/重复调用/空回答：强制收口，让模型用已经拿到的证据写答案。
     # 不再发 tools —— `tool_choice="none"` 时那 9 个 schema（~1.1k tokens）纯属浪费。
-    if not answer and stop in ("budget_steps", "budget_tools", "deadline",
-                               "duplicate_calls", "empty_answer"):
+    if _cancelled():
+        stop = "cancelled"
+    elif not answer and stop in ("budget_steps", "budget_tools", "deadline",
+                                 "duplicate_calls", "empty_answer"):
         remaining = _remaining()
         if remaining > _MIN_SLICE_S:
             try:
@@ -298,14 +313,21 @@ def run(ctx: ToolContext, question: str, history: list | None = None,
                 answer = rule_answer or ""
                 mode, stop = "rule_fallback", "verify_failed"
 
+    # ★ 模型原始 token 不再直通前端：上面的流式调用只用来可靠地拼接完整消息。
+    # 无论首稿被拒重写还是最终降级，只把确定性校验（或规则兜底）后的答案
+    # 作为一个 delta 发出去；前端仍可沿用既有 delta/done 契约。
+    if not _cancelled():
+        first_delta_ms = int((time.time() - t0) * 1000)
+        _emit("delta", {"text": answer})
+        _emit("answer", {"chars": len(answer)})
+
     result = RunResult(answer=answer, mode=mode, stop_reason=stop,
                        steps=steps, tool_calls=calls, usage=usage,
                        run_id=run_id,
                        latency_ms=int((time.time() - t0) * 1000),
                        verify_reason=verify_reason,
                        rejected_answer=rejected,
-                       first_delta_ms=(int((first_delta_at[0] - t0) * 1000)
-                                       if first_delta_at else None))
+                       first_delta_ms=first_delta_ms)
     trace_mod.write(run_id, ctx.uid, question, asdict(result))
     # 注意：这里不广播 done —— done 由 API 层发，它还要带上最终 answer/mode
     return result

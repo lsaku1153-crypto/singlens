@@ -2732,7 +2732,8 @@ function initCoachChat(root, rep, uid, pager, source) {
     input.value = '';
     let live = null;
     try {
-      // render() 的 busy 占位是"正在查这份报告…"；用可流式气泡替换它。
+      // render() 的 busy 占位是"正在查这份报告…"；用等待气泡替换它。
+      // delta 在服务端通过校验后才发来（单个最终答案块），不再是未核验草稿。
       const ph = [...log.querySelectorAll('.ask-msg.coach')].pop();
       if (ph && ph.textContent.includes('正在查')) ph.remove();
       live = document.createElement('div');

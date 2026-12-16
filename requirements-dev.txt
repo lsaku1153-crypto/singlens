@@ -1,0 +1,4 @@
+# 开发 / 验收依赖（运行时依赖见 requirements.txt）
+pytest>=9.0
+# 浏览器验收（experiments/_verify_*.py 里的 Playwright 用例）
+playwright>=1.50

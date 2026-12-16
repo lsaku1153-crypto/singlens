@@ -69,8 +69,8 @@ class RunResult:
     answer: str
     mode: str = "agent"                 # agent | agent_repair | rule_fallback
     stop_reason: str = "answered"       # answered | empty_answer | budget_steps
-                                        # | budget_tools | deadline | duplicate_calls
-                                        # | verify_failed | llm_error
+                                    # | budget_tools | deadline | duplicate_calls
+                                    # | verify_failed | llm_error | cancelled
     steps: list[dict] = field(default_factory=list)
     tool_calls: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
@@ -80,7 +80,8 @@ class RunResult:
     # 89 条 verify_failed 的 trace 只能看到"失败了"，看不到原因。
     verify_reason: str = ""
     rejected_answer: str = ""
-    # 首字延迟：从本轮开始到第一个 content 增量。流式下这是用户真正感知的延迟。
+    # 首个已核验答案块交付延迟：模型原始 token 先缓冲，过校验/降级后才发一个
+    # delta；不再是“第一个模型 token”的时间（那个可能来自之后被拒的草稿）。
     first_delta_ms: int | None = None
 
 

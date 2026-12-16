@@ -1,0 +1,124 @@
+{
+ "total": 62.0,
+ "pitch": {
+  "score": 71.0,
+  "accuracy": -39.0,
+  "stability": 128.0
+ },
+ "rhythm": {
+  "score": 64.3,
+  "basis": "phrase",
+  "accuracy": 407.0,
+  "stability": 203.0,
+  "tempo_ratio": 0.991,
+  "phrase": {
+   "phrases": [
+    {
+     "line_index": 0,
+     "text": "第一句",
+     "from": 0,
+     "to": 1,
+     "start_ms": 1000,
+     "end_ms": 2200,
+     "score": 82.0,
+     "start_dev_ms": 20,
+     "duration_ratio": 1.0,
+     "residual_ms": 40,
+     "matched_notes": 2
+    },
+    {
+     "line_index": 1,
+     "text": "第二句",
+     "from": 2,
+     "to": 4,
+     "start_ms": 3000,
+     "end_ms": 4600,
+     "score": 31.0,
+     "start_dev_ms": 734.0,
+     "duration_ratio": 0.83,
+     "residual_ms": 180,
+     "matched_notes": 3
+    }
+   ]
+  }
+ },
+ "expressiveness": {
+  "score": 67.0,
+  "normalized": {}
+ },
+ "meta": {
+  "reference_title": "测试曲",
+  "reference_source": "song_vocal",
+  "align": {
+   "align_ratio": 0.8
+  },
+  "reference_lyrics_count": 2,
+  "transpose": 0
+ },
+ "segments": [
+  {
+   "note_index": 0,
+   "ref_note_index": 2,
+   "start_ms": 3800,
+   "pitch_cents_dev": -90.0,
+   "onset_dev_ms": 600
+  },
+  {
+   "note_index": 1,
+   "ref_note_index": 3,
+   "start_ms": 4100,
+   "pitch_cents_dev": 30.0,
+   "onset_dev_ms": 300
+  },
+  {
+   "note_index": 2,
+   "ref_note_index": 4,
+   "start_ms": 4400,
+   "pitch_cents_dev": -20.0,
+   "onset_dev_ms": 200
+  }
+ ],
+ "beat_diagnostic": {
+  "hit_rate": 67.9,
+  "phase_ms": 19.8,
+  "stability_ms": 124.2,
+  "active_beats": 321,
+  "worst_bars": [
+   {
+    "bar": 14,
+    "start_ms": 37294,
+    "end_ms": 39268,
+    "time": "00:37",
+    "active_beats": 4,
+    "hit_beats": 1,
+    "hit_rate": 25.0
+   }
+  ]
+ },
+ "practice_card": {
+  "kind": "pitch_segment",
+  "label": "第 2 句",
+  "context": {
+   "line_no": 2
+  },
+  "segment": {
+   "start_ms": 3000,
+   "end_ms": 4600
+  }
+ },
+ "practice_plan": {
+  "kind": "pitch_segment",
+  "focus": "第 2 句",
+  "context": {
+   "line_no": 2
+  }
+ },
+ "problems": [
+  {
+   "headline": "第 2 句偏低",
+   "detail": "测试问题",
+   "start_note": 2,
+   "end_note": 4
+  }
+ ]
+}

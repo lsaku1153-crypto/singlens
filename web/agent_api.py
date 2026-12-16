@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -31,6 +32,37 @@ router = APIRouter()
 # 服务端的最后一道等待上限。loop 自己有 25s 预算，但一次慢调用/重试仍可能
 # 越过它；过了这个点前端不再等，直接拿规则版（线程会跑完，Python 不能强杀）。
 _RUN_TIMEOUT_S = 35.0
+
+
+def _start_limited_run(ctx, question, history, *, key, rule_answer, emit, cancel_event):
+    """在线程里跑 loop；并发位只在后台工作真正结束后释放。
+
+    HTTP 流可能先断开、asyncio 的等待也可能先超时，但同步线程不会因此被杀掉。
+    所以不能把 ``agent_limit.release()`` 放在 stream 的 finally 里，否则额度
+    已经归还、旧线程还在继续调模型，并发上限形同虚设。
+    """
+    async def runner():
+        try:
+            return await asyncio.to_thread(
+                loop.run, ctx, question, history, key=key,
+                rule_answer=rule_answer, emit=emit, cancel_event=cancel_event)
+        finally:
+            agent_limit.release()
+
+    run_task = asyncio.create_task(runner())
+
+    def _consume_result(task):
+        # 正常路径由等待者取异常；超时后 runner 仍可能自行失败，这里必须取走
+        # exception，避免 "Task exception was never retrieved" 噪音。
+        if task.cancelled():
+            return
+        try:
+            task.exception()
+        except BaseException:
+            pass
+
+    run_task.add_done_callback(_consume_result)
+    return run_task
 
 # 工具 → 报告页证据标签。报告页的追问现在也走 Agent，但 UI 仍按老契约
 # 展示 evidence 小标签；这里把"它查了什么"翻译回去，不额外多传数据。
@@ -85,6 +117,7 @@ async def agent_chat(uid: str, req: Request):
 
     q: asyncio.Queue = asyncio.Queue()
     running = asyncio.get_running_loop()
+    cancel_event = threading.Event()
 
     def emit(event: str, data: dict) -> None:
         # loop 在工作线程里跑，必须回到事件循环再入队
@@ -109,10 +142,11 @@ async def agent_chat(uid: str, req: Request):
             reason = reason or "没配 API key"
         else:
             try:
+                run_task = _start_limited_run(
+                    ctx, message, history, key=key, rule_answer=rule_text,
+                    emit=emit, cancel_event=cancel_event)
                 res = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        loop.run, ctx, message, history,
-                        key=key, rule_answer=rule_text, emit=emit),
+                    asyncio.shield(run_task),
                     timeout=_RUN_TIMEOUT_S)
                 made, mode, reason = res.answer, res.mode, res.stop_reason
                 run_id, n_steps = res.run_id, len(res.steps)
@@ -135,6 +169,9 @@ async def agent_chat(uid: str, req: Request):
                 proposals = proposals[:2]
                 evidence = evidence[:5]
             except asyncio.TimeoutError:
+                # 同步线程停不下来，但要让它在下一个安全点停止继续调模型；
+                # 并发位由 runner 的 finally 在真实结束时释放。
+                cancel_event.set()
                 reason = f"agent 超过 {_RUN_TIMEOUT_S:.0f}s，先给规则版"
             except Exception as e:  # noqa: BLE001 —— agent 故障不许拖垮报告页
                 reason = f"agent 失败：{str(e)[:120]}"
@@ -159,11 +196,10 @@ async def agent_chat(uid: str, req: Request):
                 if ev["event"] == "done":
                     break
         finally:
-            # 客户端断开时取消 worker：前端不再等、队列不再涨。
-            # 注意：正在执行的 loop.run 在 to_thread 里，Python 不能强杀线程，
-            # 它会跑完（trace 仍会落盘）；这里只是不再往前端推。
-            task.cancel()
-            agent_limit.release()
+            # 客户端断开：只设置协作取消标志，不提前归还并发位也不强杀线程。
+            # worker 会在当前模型调用返回后看到事件并退出；并发位由
+            # _start_limited_run 的 runner finally 在后台线程真实结束后释放。
+            cancel_event.set()
 
     return StreamingResponse(
         stream(), media_type="text/event-stream",

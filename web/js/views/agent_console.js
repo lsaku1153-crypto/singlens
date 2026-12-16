@@ -52,6 +52,7 @@ const STOP_LABEL = {
   deadline: '超时，强制收口',
   verify_failed: '校验没过，退规则版',
   llm_error: '模型调用失败',
+  cancelled: '连接断开，已取消',
 };
 
 function el(tag, cls, text) {

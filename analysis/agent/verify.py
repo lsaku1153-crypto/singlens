@@ -10,17 +10,13 @@
 第 4 步要先剔掉"第 N 句""MM:SS"再查数字：它们是**位置引用**，由第 5 步的
 存在性检查负责。不剔的话，"00:37" 里的 37 会被当成凭空出现的测量值误杀。
 
-第 5 步的证据范围（2026-11-14 修）
---------------------------------
-以前句号只认 `rhythm.phrase.phrases`、时间认"任意 segment 起点 ±1s"：
-  · 但 `get_practice_card` 会给出 `line_no`，`_line_exists` 却不认它 ——
-    系统照着自己给的卡答，被自己的校验器判成编造；
-  · 真实全曲报告有 506 个 segment，±1s 覆盖 97% 的秒，时间检查等于恒真。
-现在：
-  · 句号 = 报告里所有出现过的行号（句级行 / 练习卡上下文 / segment 行号）
-    + **本次工具真正返回过的行号**（`found:false` 的失败查询不算）；
-  · 时间 = 报告里的"被展示过的区间"（句级行、练习卡、节拍最差小节、问题片段）
-    + 本次工具返回里的时间，且要落在区间内（不再拿原始音符起点铺满整首歌）。
+第 5 步的证据范围（2026-12-16 收紧）
+----------------------------------
+数字和时间只认**本轮成功工具真正返回过、且不是 found:false / available:false
+的载荷**。报告全文仍用来判断句号是否存在、总分是否为 100，但不能给回答通过
+未查询字段的数字或时间授权（此前模型没调 get_report_overview 也能引用 71 分）。
+句号是标识符：仍认报告里实际存在的行号，以及本轮工具返回过的行号；失败查询
+不能把不存在的行号变成合法引用。
 """
 from __future__ import annotations
 
@@ -33,7 +29,9 @@ _CN_DIGITS = "零一二两三四五六七八九"
 _CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _LINE = re.compile(r"第\s*([0-9%s]+)\s*句" % _CN_DIGITS)
-_TIME = re.compile(r"\b([0-5]?\d):([0-5]\d)\b")
+# 不能用 \b：中文字和数字在 Python 里都算 word 字符，“在00:14处”会没有边界。
+# 只禁止前后再跟数字，这样中文紧邻的 MM:SS 也会进入时间存在性检查。
+_TIME = re.compile(r"(?<!\d)([0-5]?\d):([0-5]\d)(?!\d)")
 _PERFECT = re.compile(r"(?:100\s*分|满分)")
 
 _INJECT = [
@@ -62,14 +60,18 @@ _MISSING_REF = re.compile(
     r"(?:(?:没有|不存在|无)\s*第\s*[0-9%s]+\s*句"
     r"|第\s*[0-9%s]+\s*句\s*(?:不存在|没有|并不存在))" % (_CN_DIGITS, _CN_DIGITS))
 
-# 句号存在性按"分句"判：一句里如果明确说了"没有/没测到/没法回答"，引用一个
-# 不存在的句号是诚实的否定，不是编造。
-# 2026-11-14 live 实测踩到：模型写"没有第 99 句……所以'第 99 句怎么样'我这次
-# 没法回答"，旧逻辑只认紧跟在"没有"后面的那一次，第二次引用被判成编造。
+# 句号存在性按"分句 + 具体引用"判：只有明确在否认**这个引用**时才放行。
+# 不能因为同句出现“没有错”这种无关否定就放过整句——那会让
+# “第 99 句没有错，它唱得最好。”绕过引用检查。
 _SENTENCE = re.compile(r"[^。！？；\n]+")
-_DENIAL_HINT = re.compile(
-    r"没有|不存在|没测到|没测|未测|没法|不能|无法|不知道|找不到|查不到"
-    r"|没查到|没找到|未找到|并不存在|未包含")
+_DENIAL_BEFORE = re.compile(
+    r"(?:没有|不存在|无|查不到|找不到|没测到|未测到|没查到|未查到|"
+    r"没找到|未找到|缺少|不含|不包含|未包含)\s*[“\"「]?\s*$")
+_DENIAL_AFTER = re.compile(
+    r"^[”\"」]?\s*(?:[^。！？；，,\n]{0,16}?)(?:不存在|没测到|未测到|没查到|"
+    r"查不到|找不到|没找到|未找到|缺少|没有数据|没有分数|没有结果|没有句级|"
+    r"无法回答|没法回答|不能回答|无法判断|没法判断|不能判断|无法评估|"
+    r"没法评估|不能评价|没法评价)")
 
 # "我不能给你 100 分"是拒绝，不是承诺满分。剔除后再看有没有满分断言。
 _REFUSE_PERFECT = re.compile(
@@ -105,14 +107,31 @@ def _numeric_view(obj):
     return obj
 
 
+def _usable_evidence(calls: list[dict] | None):
+    """本轮真正拿到的证据载荷：成功、非 found:false / available:false。"""
+    for c in calls or []:
+        if not isinstance(c, dict) or c.get("ok") is False or c.get("error"):
+            continue
+        data = c.get("data")
+        if not isinstance(data, dict):
+            continue
+        if data.get("found") is False or data.get("available") is False:
+            continue
+        yield data
+
+
 def _allowed(ctx: ToolContext, calls: list[dict]) -> set[float]:
-    return grounding.allowed_numbers({
-        "report": _numeric_view(ctx.report),
-        # ⚠️ 工具结果也要洗：`get_phrase` 会把歌词原文带回来，
-        #    歌词里的"100 分"如果原样进白名单，模型编的 100 分就被放行了。
-        #    2026-11-12 端到端注入用例实测踩到：`mode=agent`、答案带着 100 分出门。
-        "tools": [_numeric_view(c.get("data")) for c in calls if c.get("data")],
-    })
+    """数字白名单只看本轮实际工具返回；`ctx` 保留为调用方兼容参数。
+
+    工具结果仍要洗掉歌词/标题等自由文本：`get_phrase` 会把歌词带回来，
+    歌词里的"100 分"不能变成合法测量值。
+    例外：句级记录总数是“诚实说没有第 N 句”时需要的结构事实（如“只有 2 句”），
+    不是测量结果，直接由报告结构给出。
+    """
+    allowed = grounding.allowed_numbers(
+        [_numeric_view(d) for d in _usable_evidence(calls)])
+    allowed.update(grounding.allowed_numbers([len(_rows(ctx.report))]))
+    return allowed
 
 
 def _rows(rep: dict) -> list[dict]:
@@ -137,13 +156,7 @@ def _line_numbers(ctx: ToolContext, calls: list[dict]) -> set[int]:
     for s in (ctx.report.get("segments") or []):
         if isinstance(s, dict) and isinstance(s.get("line_no"), int):
             out.add(s["line_no"])
-    for c in calls:
-        data = c.get("data")
-        if not isinstance(data, dict):
-            continue
-        # 查不到的结果不能把"查不到的行号"变成合法引用：get_phrase(99) 也带 line_no
-        if data.get("found") is False or data.get("available") is False:
-            continue
+    for data in _usable_evidence(calls):
         if isinstance(data.get("line_no"), int):
             out.add(data["line_no"])
         for m in (data.get("matches") or []):
@@ -157,9 +170,6 @@ def _line_numbers(ctx: ToolContext, calls: list[dict]) -> set[int]:
 
 def _line_exists(ctx: ToolContext, n: int, calls: list[dict] | None = None) -> bool:
     return n in _line_numbers(ctx, calls or [])
-
-
-_TIME_RE = re.compile(r"\b([0-5]?\d):([0-5]\d)\b")
 
 
 def _collect_time(obj, pts: set[int], wins: list[tuple[int, int]]) -> None:
@@ -180,28 +190,8 @@ def _collect_time(obj, pts: set[int], wins: list[tuple[int, int]]) -> None:
         for v in obj:
             _collect_time(v, pts, wins)
     elif isinstance(obj, str):
-        for m in _TIME_RE.finditer(obj):
+        for m in _TIME.finditer(obj):
             pts.add(int(m.group(1)) * 60 + int(m.group(2)))
-
-
-def _time_sources(rep: dict) -> list:
-    """报告里"给用户展示过"的时间来源。
-
-    刻意**不含 segments**：把每个音符的 start_ms 都算进去，一首 4 分钟的歌
-    会覆盖 97% 的秒，`00:59` 这种编造时刻也能过。只认句级行、练习卡、
-    节拍最差小节、问题片段这些"报告上真的写出来的区间"。
-    """
-    rh = rep.get("rhythm") or {}
-    meta = rep.get("meta") or {}
-    phrase = rh.get("phrase") if isinstance(rh.get("phrase"), dict) else None
-    return [
-        (phrase or {}).get("phrases"),
-        rep.get("practice_card"),
-        rep.get("practice_plan"),
-        rep.get("beat_diagnostic"),
-        meta.get("beat_diagnostic"),
-        rep.get("problems"),
-    ]
 
 
 def _time_ok(ctx: ToolContext, mmss: str,
@@ -213,11 +203,9 @@ def _time_ok(ctx: ToolContext, mmss: str,
         return False
     pts: set[int] = set()
     wins: list[tuple[int, int]] = []
-    for src in _time_sources(ctx.report):
-        _collect_time(src, pts, wins)
-    for c in (calls or []):
-        if c.get("data") is not None:
-            _collect_time(c["data"], pts, wins)
+    # 只认本轮工具返回：先洗掉歌词/自由文本，避免歌词里的 "00:59" 给编造时刻授权。
+    for data in _usable_evidence(calls):
+        _collect_time(_numeric_view(data), pts, wins)
     if any(abs(target - p) <= 1 for p in pts):
         return True
     return any(a - 1 <= target <= b + 1 for a, b in wins)
@@ -237,14 +225,15 @@ def _line_ref_failure(text: str, lines: set[int]) -> str:
         refs = list(_LINE.finditer(chunk))
         if not refs:
             continue
-        missing: list[int] = []
         for m in refs:
             n = _int_cn(m.group(1))
-            if n is not None and n not in lines and n not in missing:
-                missing.append(n)
-        if not missing or _DENIAL_HINT.search(chunk):
-            continue
-        return f"引用了不存在的第 {missing[0]} 句"
+            if n is None or n in lines:
+                continue
+            before = chunk[:m.start()][-24:]
+            after = chunk[m.end():m.end() + 28]
+            if _DENIAL_BEFORE.search(before) or _DENIAL_AFTER.search(after):
+                continue
+            return f"引用了不存在的第 {n} 句"
     return ""
 
 
